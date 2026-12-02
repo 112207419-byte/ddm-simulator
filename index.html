@@ -1,0 +1,802 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GNSS-R DDM 模擬器</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+/* VOICE: lab instrument, calm and exact; teaching tool for a GNSS-R research group
+   IDEA: a receiver's quick-look console — sea-surface grid on one side, the DDM it produces on the other
+   PICTURE: the live surface grid with iso-delay / iso-Doppler lines, linked cell-by-cell to the DDM
+   COLOUR and TYPE: white / night #0e1116, signal blue #0a5cff, specular coral #e6261f; viridis for power; Figtree
+   LAYOUT: controls column left, two big linked views right, diagnostics below, model notes last */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0e1116);--ink:light-dark(#111418,#e8eaed);--mut:light-dark(#5b6470,#9aa3ad);--pan:light-dark(#f3f5f8,#161b22);--line:light-dark(#d9dee5,#2a313b);--blue:#0a5cff;--coral:#e6261f;--amber:#ffb400}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 Figtree,system-ui,sans-serif;overflow-x:clip}
+h1{font-size:clamp(26px,3.2vw,38px);line-height:1.08;margin:0 0 6px;font-weight:800;text-wrap:balance}
+h2{font-size:17px;margin:0;font-weight:800}
+h3{font-size:15px;margin:18px 0 6px}
+.top{padding:22px max(3vw,14px) 10px;border-bottom:4px solid var(--blue)}
+.top p{margin:0;color:var(--mut);max-width:78ch}
+.pre{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+button,select{font:inherit;font-size:14px;min-height:38px;padding:6px 12px;border-radius:8px;border:1px solid var(--line);background:var(--pan);color:var(--ink);cursor:pointer}
+button:hover{border-color:var(--blue)}button.pri{background:var(--blue);color:#fff;border-color:var(--blue)}
+:focus-visible{outline:3px solid var(--blue);outline-offset:2px}
+.app{display:grid;grid-template-columns:330px minmax(0,1fr);gap:0;align-items:start}
+.ctl{padding:10px 14px 30px;border-right:1px solid var(--line);position:sticky;top:0;max-height:100vh;overflow-y:auto}
+details{border-bottom:1px solid var(--line);padding:8px 0}
+summary{font-weight:800;cursor:pointer;padding:4px 0;list-style-position:outside}
+.row{display:grid;grid-template-columns:1fr 78px;gap:4px 8px;align-items:center;margin:7px 0}
+.row label{font-size:13px;color:var(--mut);grid-column:1/-1;display:flex;justify-content:space-between;gap:6px}
+.row input[type=range]{width:100%;accent-color:var(--blue);height:24px}
+.row input[type=number],.ecef input{width:100%;font:inherit;font-size:14px;padding:4px 6px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--ink);text-align:right}
+.chk{display:flex;gap:8px;align-items:center;font-size:14px;margin:8px 0}.chk input{width:18px;height:18px;accent-color:var(--blue)}
+.ecef{display:grid;grid-template-columns:28px repeat(3,minmax(0,1fr));gap:4px;font-size:12px;align-items:center;margin:4px 0}
+.ecef b{font-size:12px;color:var(--mut);font-weight:600}
+.note{font-size:12.5px;color:var(--mut);margin:6px 0}
+.warn{color:var(--coral);font-weight:600}
+.views{padding:14px max(2vw,12px) 24px;display:grid;gap:14px}
+.two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+.three{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}
+.card{background:var(--pan);border-radius:12px;padding:12px;position:relative}
+.hd{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:6px 10px;margin-bottom:6px}
+.hd .opts{display:flex;flex-wrap:wrap;gap:6px;align-items:center;font-size:13px}
+.hd select,.hd button{min-height:32px;padding:3px 8px;font-size:13px}
+.fig{position:relative;min-height:340px}.fig>svg,.fig>canvas{position:absolute;inset:0;width:100%;height:100%}
+.sq{aspect-ratio:1/1;min-height:0}
+.wide{aspect-ratio:16/9;min-height:0}
+.stackcol{display:grid;gap:14px;align-content:start}
+.short{min-height:220px}
+.leg{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--mut);margin-top:6px;flex-wrap:wrap}
+.leg i{display:inline-block;width:120px;height:10px;border-radius:3px}
+.tip{position:absolute;pointer-events:none;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:6px 8px;font-size:12.5px;line-height:1.4;box-shadow:0 4px 14px #0003;display:none;z-index:5;white-space:nowrap}
+dl.ro{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:8px 14px;margin:0}
+dl.ro div{border-top:1px solid var(--line);padding-top:4px}
+dl.ro dt{font-size:12px;color:var(--mut)}dl.ro dd{margin:0;font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap}
+.big{font-size:22px}
+.band{padding:clamp(24px,4vw,48px) max(5vw,16px);border-top:1px solid var(--line)}
+.band .cols{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 40px;max-width:1240px}
+.eq{font-family:"Times New Roman",serif;font-size:17px;background:var(--pan);padding:8px 12px;border-radius:8px;margin:6px 0 4px;overflow-x:auto;white-space:nowrap}
+.band p,.band li{max-width:70ch}
+@media(max-width:1100px){.three{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:900px){.app{grid-template-columns:1fr}.ctl{position:static;max-height:none;border-right:0;border-bottom:1px solid var(--line)}.two,.three,.band .cols{grid-template-columns:1fr}}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<header class="top">
+  <h1>GNSS-R 延遲都卜勒圖（DDM）模擬器</h1>
+  <p>輸入 GPS 與接收衛星的位置、速度 → 求鏡面反射點 → 在海面格網上算延遲、都卜勒與 σ⁰ → 以 Z-V 積分方程和 Woodward 模糊函數合成 DDM。點選 DDM 或 ESA 任一格，左圖會標出貢獻這一格的海面格點。</p>
+  <div class="pre" id="presets"></div>
+</header>
+
+<div class="app">
+<aside class="ctl" id="ctl"></aside>
+
+<main class="views">
+  <div class="two">
+    <section class="card">
+      <div class="hd"><h2>海面格網 Surface grid</h2>
+        <div class="opts">
+          <select id="layer" aria-label="圖層">
+            <option value="w">功率貢獻 G_r σ⁰ / R_t²R_r²</option>
+            <option value="sig">σ⁰（NBRCS）</option>
+            <option value="gr">天線增益 G_r</option>
+            <option value="tau">延遲 τ</option>
+            <option value="fd">都卜勒 Δf</option>
+          </select>
+          <label class="chk" style="margin:0"><input type="checkbox" id="cD" checked>等延遲</label>
+          <label class="chk" style="margin:0"><input type="checkbox" id="cF" checked>等都卜勒</label>
+        </div></div>
+      <div class="fig sq"><canvas id="map"></canvas></div>
+      <div class="leg" id="mapLeg"></div>
+      <div class="tip" id="tipMap"></div>
+    </section>
+    <div class="stackcol">
+    <section class="card">
+      <div class="hd"><h2>DDM</h2>
+        <div class="opts">
+          <select id="ddmView" aria-label="顯示">
+            <option value="noisy">含雜訊</option>
+            <option value="sub">扣除雜訊底</option>
+            <option value="clean">無雜訊（純模型）</option>
+          </select>
+          <button id="reseed" type="button">重抽雜訊</button>
+        </div></div>
+      <div class="fig wide"><canvas id="ddm"></canvas></div>
+      <div class="leg" id="ddmLeg"></div>
+      <div class="tip" id="tipDdm"></div>
+    </section>
+    <section class="card">
+      <div class="hd"><h2>有效散射面積 ESA</h2>
+        <div class="opts">
+          <select id="over" aria-label="顯示解析度"><option value="1">DDM 格解析度</option><option value="4" selected>細緻 ×4</option><option value="8">細緻 ×8</option></select>
+          <select id="axAbs" aria-label="座標"><option value="rel">相對鏡面點</option><option value="abs">絕對延遲／都卜勒</option></select>
+          <select id="ddmScale" aria-label="刻度"><option value="db">dB</option><option value="lin">線性</option></select>
+        </div></div>
+      <div class="fig wide"><canvas id="esa"></canvas></div>
+      <div class="leg" id="esaLeg"></div>
+      <div class="tip" id="tipEsa"></div>
+    </section>
+    </div>
+  </div>
+
+  <section class="card">
+    <div class="hd"><h2>關鍵數值</h2><span class="note" id="status"></span></div>
+    <dl class="ro" id="ro"></dl>
+  </section>
+
+  <div class="three">
+    <section class="card"><div class="hd"><h2>延遲波形 Delay waveform</h2></div><div class="fig short"><svg id="wf"></svg></div>
+      <div class="leg"><span style="color:var(--blue)">━ 中心都卜勒列</span><span style="color:var(--coral)">━ 全都卜勒加總</span><span>（各自正規化）</span></div></section>
+    <section class="card"><div class="hd"><h2>模糊函數 WAF</h2></div><div class="fig short"><svg id="waf"></svg></div>
+      <div class="leg">灰色直線＝DDM 格距；積分時間 T<sub>i</sub> 越長，sinc² 主瓣越窄</div></section>
+    <section class="card"><div class="hd"><h2>幾何側視 Geometry</h2></div><div class="fig short"><canvas id="geo"></canvas></div>
+      <div class="leg">左：全域（GPS 約 2 萬公里高）；右：鏡面點附近放大</div></section>
+  </div>
+
+  <section class="card">
+    <div class="hd"><h2>風速掃描 Wind sweep：看 DDM 對風速的敏感度</h2>
+      <div class="opts"><button id="sweep" class="pri" type="button">用目前幾何掃描 U₁₀ = 1–45 m/s</button></div></div>
+    <div class="fig short"><svg id="sw"></svg></div>
+    <p class="note" id="swNote">在其他參數不變的情況下，逐一改變風速並記錄 DDM 峰值功率，以及鏡面點周圍 3×3 格的平均（類 DDMA）。高風速段曲線變平，就是飽和問題。</p>
+  </section>
+</main>
+</div>
+
+<section class="band">
+  <h2 style="font-size:24px;margin-bottom:8px">模型怎麼算 How it works</h2>
+  <div class="cols">
+    <div>
+      <h3>1 · 鏡面反射點 Specular point</h3>
+      <p>在半徑 6371 km 的球面上，找出讓路徑長 |T−S|+|S−R| 最短的點，也就是入射角等於反射角的位置。做法是沿切平面做梯度迭代，迭代次數和殘差顯示在「關鍵數值」。</p>
+      <h3>2 · 每個海面格點的延遲與都卜勒</h3>
+      <div class="eq">τ(ρ) = [ |T−ρ| + |ρ−R| − L<sub>SP</sub> ] / ℓ<sub>chip</sub>,&nbsp; ℓ<sub>chip</sub> = c / 1.023 MHz ≈ 293 m</div>
+      <div class="eq">f(ρ) = −(1/λ) [ v<sub>T</sub>·(T−ρ)/|T−ρ| + v<sub>R</sub>·(R−ρ)/|R−ρ| ] − f<sub>SP</sub></div>
+      <p>海面格點固定在 ECEF 座標中，所以直接輸入 L1 檔裡的 ECEF 速度就會得到正確的都卜勒。</p>
+      <h3>3 · σ⁰：Kirchhoff 幾何光學近似（KA-GO）</h3>
+      <div class="eq">σ⁰ = π |ℜ<sub>LR</sub>|² (|q|/q<sub>z</sub>)⁴ · P( −q<sub>⊥</sub>/q<sub>z</sub> )</div>
+      <p>P 是二維高斯斜率機率密度，順風與側風的 mss 採用 Katzberg 等（2006）的 L 波段公式；ℜ<sub>LR</sub> 是海水在 RHCP→LHCP 下的菲涅耳係數，用每個格點的局部入射角計算。</p>
+    </div>
+    <div>
+      <h3>4 · Z-V 積分方程＋Woodward 模糊函數</h3>
+      <div class="eq">⟨|Y(τ,f)|²⟩ = P<sub>t</sub>G<sub>t</sub>λ²/(4π)³ ∬ G<sub>r</sub>σ⁰ / (R<sub>t</sub>²R<sub>r</sub>²) · Λ²(τ−τ(ρ)) · |S(f−f(ρ))|² dA</div>
+      <p>Λ(Δτ) = 1−|Δτ| 是 C/A 碼的三角形自相關，Λ² 是它的平方；|S(Δf)|² = sinc²(πΔf·T<sub>i</sub>)。程式把每個海面格點的功率直接加總到每一個 DDM 格，沒有用 FFT 卷積，比較慢但每一步都看得見。</p>
+      <h3>5 · 有效散射面積 ESA 與 NBRCS</h3>
+      <div class="eq">A<sub>eff</sub>(τ,f) = ∬ Λ²(τ−τ(ρ)) · |S(f−f(ρ))|² dA,&nbsp;&nbsp; σ̂⁰ = ΣP / [ P<sub>t</sub>G<sub>t</sub>λ²G<sub>r</sub> / ((4π)³R<sub>t</sub>²R<sub>r</sub>²) · ΣA<sub>eff</sub> ]</div>
+      <p>ESA 只和幾何與 WAF 有關，和風速無關，所以會呈現乾淨的馬蹄形；DDM 則是 ESA 再乘上 σ⁰ 與天線增益。NBRCS 依 CYGNSS 的做法，取鏡面點附近 3（延遲）×5（都卜勒）格計算。</p>
+      <h3>6 · 雜訊與非同調平均</h3>
+      <div class="eq">P<sub>N</sub> = k T<sub>sys</sub> / T<sub>i</sub>,&nbsp; 每格 ~ (P<sub>s</sub>+P<sub>N</sub>) · Gamma(L)/L,&nbsp; L = T<sub>inc</sub>/T<sub>i</sub></div>
+      <h3>簡化與限制</h3>
+      <ul>
+        <li>地球是球體（沒有用 WGS84），也沒有大氣或電離層延遲。</li>
+        <li>幾何產生器給的速度是圓軌道近似，沒有扣掉地球自轉。要做閉環驗證時，請直接填入 TRITON 或 CYGNSS L1 的 ECEF 位置與速度（單位換成 km、km/s）。</li>
+        <li>天線是高斯波束，底限設在 −30 dB，沒有旁瓣；也沒有處理湧浪、波齡、降雨和同調反射。</li>
+        <li>沒有天線雜訊溫度的空間變化，也沒有做 L1 的功率校正（counts→watts）。</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<script>
+// ===== GNSS-R DDM physics core (Z-V model, KA-GO, WAF) =====
+const PHYS = (() => {
+  const C = 299792.458;            // km/s
+  const CHIP = C / 1.023e6;        // km per C/A chip (≈0.293 km)
+  const LAM = C * 1000 / 1575.42e6;// m, GPS L1 wavelength (≈0.1903 m)
+  const MU = 398600.4418;          // km^3/s^2
+  const RE = 6371.0;               // km, spherical Earth
+  const KB = 1.380649e-23;         // J/K
+  const D2R = Math.PI / 180;
+
+  const add = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
+  const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+  const mul = (a, k) => [a[0] * k, a[1] * k, a[2] * k];
+  const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+  const norm = a => Math.hypot(a[0], a[1], a[2]);
+  const unit = a => mul(a, 1 / norm(a));
+
+  const ecef = (lat, lon, r) => [r * Math.cos(lat * D2R) * Math.cos(lon * D2R), r * Math.cos(lat * D2R) * Math.sin(lon * D2R), r * Math.sin(lat * D2R)];
+  const geo = p => { const r = norm(p); return { lat: Math.asin(p[2] / r) / D2R, lon: Math.atan2(p[1], p[0]) / D2R, r }; };
+  const enu = (lat, lon) => {
+    const f = lat * D2R, l = lon * D2R;
+    return { e: [-Math.sin(l), Math.cos(l), 0], n: [-Math.sin(f) * Math.cos(l), -Math.sin(f) * Math.sin(l), Math.cos(f)], u: [Math.cos(f) * Math.cos(l), Math.cos(f) * Math.sin(l), Math.sin(f)] };
+  };
+
+  // Build Tx/Rx states so that a chosen point is the specular point
+  function makeGeometry(g) {
+    const s = ecef(g.spLat, g.spLon, RE), f = enu(g.spLat, g.spLon);
+    const inc = g.inc * D2R, az = g.az * D2R;
+    const h = add(mul(f.e, Math.sin(az)), mul(f.n, Math.cos(az)));
+    const dR = unit(add(mul(f.u, Math.cos(inc)), mul(h, Math.sin(inc))));
+    const dT = unit(sub(mul(f.u, Math.cos(inc)), mul(h, Math.sin(inc))));
+    const ray = (d, r) => { const b = dot(s, d); return add(s, mul(d, -b + Math.sqrt(b * b - RE * RE + r * r))); };
+    const R = ray(dR, RE + g.hR), T = ray(dT, RE + g.hT);
+    const vel = (P, head) => { const q = geo(P), k = enu(q.lat, q.lon), hd = head * D2R; return mul(unit(add(mul(k.n, Math.cos(hd)), mul(k.e, Math.sin(hd)))), Math.sqrt(MU / norm(P))); };
+    return { T, vT: vel(T, g.headT), R, vR: vel(R, g.headR) };
+  }
+
+  // Specular point on a sphere: minimise path |T-s|+|R-s| by projected gradient steps
+  function solveSP(T, R) {
+    let s = mul(unit(R), RE), res = 1, it = 0;
+    for (; it < 2000; it++) {
+      const a = sub(T, s), b = sub(R, s), la = norm(a), lb = norm(b);
+      const g = add(mul(a, 1 / la), mul(b, 1 / lb)), z = unit(s);
+      const gt = sub(g, mul(z, dot(g, z)));
+      res = norm(gt);
+      if (res < 1e-12) break;
+      s = mul(unit(add(s, mul(gt, 0.8 * la * lb / (la + lb)))), RE);
+    }
+    const z = unit(s);
+    const visible = dot(sub(T, s), z) > 0 && dot(sub(R, s), z) > 0;
+    return { s, it, res, visible };
+  }
+
+  // Katzberg et al. (2006) L-band mean-square slopes
+  function mss(U) {
+    const f = U <= 3.49 ? U : U <= 46 ? 6 * Math.log(U) - 4 : 0.411 * U;
+    return { up: Math.max(0.45 * 3.16e-3 * f, 1e-4), cr: Math.max(0.45 * (0.003 + 1.92e-3 * f), 1e-4) };
+  }
+
+  // complex helpers [re, im]
+  const cdiv = (a, b) => { const d = b[0] * b[0] + b[1] * b[1]; return [(a[0] * b[0] + a[1] * b[1]) / d, (a[1] * b[0] - a[0] * b[1]) / d]; };
+  const csqrt = a => { const r = Math.hypot(a[0], a[1]); const re = Math.sqrt((r + a[0]) / 2); const im = Math.sign(a[1] || 1) * Math.sqrt(Math.max(r - a[0], 0) / 2); return [re, im]; };
+  // |R_LR|^2 for RHCP -> LHCP reflection at local incidence (cos)
+  function fresnelLR(cosI, eps) {
+    const s2 = 1 - cosI * cosI, w = csqrt([eps[0] - s2, eps[1]]);
+    const ec = [eps[0] * cosI, eps[1] * cosI];
+    const rv = cdiv([ec[0] - w[0], ec[1] - w[1]], [ec[0] + w[0], ec[1] + w[1]]);
+    const rh = cdiv([cosI - w[0], -w[1]], [cosI + w[0], w[1]]);
+    const r = [(rv[0] - rh[0]) / 2, (rv[1] - rh[1]) / 2];
+    return r[0] * r[0] + r[1] * r[1];
+  }
+
+  const waf = {
+    lam2: dt => { const a = Math.abs(dt); return a >= 1 ? 0 : (1 - a) * (1 - a); },     // Λ²(Δτ), Δτ in chips
+    sinc2: (df, Ti) => { const x = Math.PI * df * Ti; return x === 0 ? 1 : (Math.sin(x) / x) ** 2; } // |S(Δf)|²
+  };
+
+  // Main simulation. geo: {T,vT,R,vR}; p: parameters
+  function simulate(G, p) {
+    const sp = solveSP(G.T, G.R), s = sp.s, z = unit(s), sg = geo(s), fr = enu(sg.lat, sg.lon);
+    const uR = unit(sub(G.R, s)), uT = unit(sub(G.T, s));
+    const inc = Math.acos(Math.min(1, dot(uR, z)));
+    let xh = sub(uR, mul(z, dot(uR, z)));
+    xh = norm(xh) < 1e-9 ? fr.e : unit(xh);
+    const yh = cross(z, xh);
+    const pathSP = norm(sub(G.T, s)) + norm(sub(G.R, s));
+    const dop = (q, la, lb, a, b) => -(dot(G.vT, a) / la + dot(G.vR, b) / lb) * 1000 / LAM;
+    const aS = sub(G.T, s), bS = sub(G.R, s);
+    const fSP = dop(s, norm(aS), norm(bS), aS, bS);
+
+    // receive antenna boresight (+ attitude error)
+    const b0 = p.aimSP ? unit(sub(s, G.R)) : mul(unit(G.R), -1);
+    let a1 = sub(G.vR, mul(b0, dot(G.vR, b0)));
+    a1 = unit(a1); const a2 = cross(b0, a1);
+    const bore = unit(add(b0, add(mul(a1, Math.tan(p.errAlong * D2R)), mul(a2, Math.tan(p.errCross * D2R)))));
+    const G0 = 10 ** (p.G0 / 10), hp = p.hpbw * D2R, LN2 = Math.log(2);
+    const gain = dir => { const ang = Math.acos(Math.max(-1, Math.min(1, dot(dir, bore)))); return G0 * Math.max(Math.exp(-4 * LN2 * (ang / hp) ** 2), 1e-3); };
+
+    const M = mss(p.U), wd = p.windDir * D2R, sw = Math.sin(wd), cw = Math.cos(wd);
+    const eps = [p.epsR, p.epsI];
+    const half = Math.round(p.extent / p.dx), n = 2 * half + 1, N = n * n;
+    const tau = new Float32Array(N), fd = new Float32Array(N), sig = new Float32Array(N), gr = new Float32Array(N), w = new Float64Array(N);
+    const dA = (p.dx * 1000) ** 2;
+    const K = 10 ** (p.eirp / 10) * LAM * LAM / (4 * Math.PI) ** 3;
+    const PDFk = 1 / (2 * Math.PI * Math.sqrt(M.up * M.cr));
+    for (let j = 0; j < n; j++) {
+      const y = (j - half) * p.dx;
+      for (let i = 0; i < n; i++) {
+        const x = (i - half) * p.dx, k = j * n + i;
+        const q = mul(unit(add(s, add(mul(xh, x), mul(yh, y)))), RE);
+        const a = sub(G.T, q), b = sub(G.R, q), la = norm(a), lb = norm(b);
+        tau[k] = (la + lb - pathSP) / CHIP;
+        fd[k] = dop(q, la, lb, a, b) - fSP;
+        const nin = mul(a, -1 / la), m = mul(b, 1 / lb), zp = mul(q, 1 / RE);
+        const qv = sub(m, nin), qz = dot(qv, zp), qn = norm(qv);
+        const se = -dot(qv, fr.e) / qz, sn = -dot(qv, fr.n) / qz;
+        const su = se * sw + sn * cw, sc = se * cw - sn * sw;
+        const P = PDFk * Math.exp(-0.5 * (su * su / M.up + sc * sc / M.cr));
+        const cosI = dot(qv, m) / qn;
+        const s0 = Math.PI * fresnelLR(cosI, eps) * (qn / qz) ** 4 * P;
+        const g = gain(mul(b, -1 / lb));
+        sig[k] = s0; gr[k] = g;
+        w[k] = K * g * s0 * dA / ((la * 1000) ** 2 * (lb * 1000) ** 2);
+      }
+    }
+
+    // DDM = Σ w · Λ²(τ_i−τ) · |S(f_j−f)|² ; ESA = Σ dA · Λ² · |S|²  (km²)
+    const Ti = p.Ti / 1000, jc = (p.nDop - 1) / 2, o = Math.max(1, p.over || 1);
+    const bins = (nd, nf, dt, df, spb, jcc) => ({ tb: Array.from({ length: nd }, (_, i) => (i - spb) * dt), fb: Array.from({ length: nf }, (_, j) => (j - jcc) * df) });
+    const accum = (tb, fb, dt) => {
+      const nd = tb.length, nf = fb.length, ddm = new Float64Array(nd * nf), esa = new Float64Array(nd * nf), s2 = new Float64Array(nf), dAk = p.dx * p.dx;
+      for (let k = 0; k < N; k++) {
+        const t = tau[k], f = fd[k], wk = w[k];
+        const i0 = Math.max(0, Math.ceil((t - 1 - tb[0]) / dt)), i1 = Math.min(nd - 1, Math.floor((t + 1 - tb[0]) / dt));
+        if (i1 < i0) continue;
+        for (let j = 0; j < nf; j++) s2[j] = waf.sinc2(fb[j] - f, Ti);
+        for (let i = i0; i <= i1; i++) {
+          const L2 = waf.lam2(tb[i] - t), a = wk * L2, b = dAk * L2;
+          for (let j = 0; j < nf; j++) { ddm[i * nf + j] += a * s2[j]; esa[i * nf + j] += b * s2[j]; }
+        }
+      }
+      return { ddm, esa };
+    };
+    const { tb, fb } = bins(p.nDelay, p.nDop, p.dTau, p.dDop, p.spBin, jc);
+    const { ddm, esa } = accum(tb, fb, p.dTau);
+    let fine = null;
+    if (o > 1) {
+      const B = bins((p.nDelay - 1) * o + 1, (p.nDop - 1) * o + 1, p.dTau / o, p.dDop / o, p.spBin * o, jc * o);
+      fine = { ...B, ...accum(B.tb, B.fb, p.dTau / o) };
+    }
+    const nf = p.nDop;
+    // NBRCS over a 3 (delay) × 5 (Doppler) box around the SP, CYGNSS-style
+    let sP = 0, sA = 0;
+    for (let i = p.spBin - 1; i <= p.spBin + 1; i++) for (let j = jc - 2; j <= jc + 2; j++)
+      if (i >= 0 && i < p.nDelay && j >= 0 && j < nf) { sP += ddm[i * nf + j]; sA += esa[i * nf + j]; }
+    const PN = KB * p.Tsys / Ti;
+    const looks = Math.max(1, Math.round(p.Tinc / p.Ti));
+    let peak = 0, pk = 0;
+    for (let k = 0; k < ddm.length; k++) if (ddm[k] > peak) { peak = ddm[k]; pk = k; }
+    return {
+      sp, s, sg, inc: inc / D2R, xh, yh, z, fr, fSP, Rt: norm(aS), Rr: norm(bS), n, tau, fd, sig, gr, w,
+      tb, fb, ddm, esa, fine, PN, looks, pathSP, peak, peakBin: [Math.floor(pk / nf), pk % nf], mss: M, bore,
+      R2sp: fresnelLR(Math.cos(inc), eps), vrel: norm(sub(G.vT, G.vR)),
+      grSP: gain(mul(bS, -1 / norm(bS))),
+      cal: K * gain(mul(bS, -1 / norm(bS))) * 1e6 / ((norm(aS) * 1000) ** 2 * (norm(bS) * 1000) ** 2),
+      boxA: sA, nbrcs: sP / (K * gain(mul(bS, -1 / norm(bS))) * sA * 1e6 / ((norm(aS) * 1000) ** 2 * (norm(bS) * 1000) ** 2))
+    };
+  }
+
+  // speckle + thermal noise: each bin = (Ps+PN)·Gamma(L)/L
+  function addNoise(ddm, PN, L, seed) {
+    let t = seed >>> 0;
+    const rnd = () => { t += 0x6D2B79F5; let r = Math.imul(t ^ t >>> 15, 1 | t); r ^= r + Math.imul(r ^ r >>> 7, 61 | r); return ((r ^ r >>> 14) >>> 0) / 4294967296; };
+    const gauss = () => Math.sqrt(-2 * Math.log(rnd() + 1e-12)) * Math.cos(2 * Math.PI * rnd());
+    const gam = () => { if (L > 40) return Math.max(0, 1 + gauss() / Math.sqrt(L)); let s = 0; for (let i = 0; i < L; i++) s -= Math.log(rnd() + 1e-12); return s / L; };
+    return ddm.map(v => (v + PN) * gam());
+  }
+
+  return { C, CHIP, LAM, MU, RE, KB, D2R, makeGeometry, solveSP, simulate, addNoise, mss, fresnelLR, waf, geo, enu, dot, sub, add, mul, unit, norm, cross };
+})();
+if (typeof module !== 'undefined') module.exports = PHYS;
+
+</script>
+<script>
+{
+const $ = id => document.getElementById(id);
+const P = PHYS;
+const amax = a => { let m = -Infinity; for (const v of a) if (v > m) m = v; return m; };
+const pct = (a, q) => { const s = Float64Array.from(a).sort(); return s[Math.floor(q * (s.length - 1))]; };
+const SPEC = [
+  { g: '① 幾何產生器 Geometry generator', open: true, note: '指定鏡面點、入射角與方位，反推出 GPS 與接收衛星的 ECEF 狀態，填入下方欄位。', items: [
+    ['spLat', '鏡面點緯度 SP lat', -60, 60, 0.1, 22.5, '°'], ['spLon', '鏡面點經度 SP lon', -180, 180, 0.1, 123, '°'],
+    ['inc', '入射角 incidence θ', 0, 70, 0.5, 30, '°'], ['az', '接收機方位（自 SP 看，北起算）', 0, 360, 1, 90, '°'],
+    ['hR', '接收機高度 Rx altitude', 300, 1000, 1, 601, 'km'], ['hT', 'GPS 高度 Tx altitude', 19000, 24000, 10, 20200, 'km'],
+    ['headR', '接收機航向 Rx heading', 0, 360, 1, 352, '°'], ['headT', 'GPS 航向 Tx heading', 0, 360, 1, 30, '°']] },
+  { g: '② 衛星位置與速度 ECEF', open: true, ecef: true },
+  { g: '③ 海面 Sea surface', open: true, items: [
+    ['U', '風速 U₁₀', 0, 50, 0.5, 7, 'm/s'], ['windDir', '風向（吹向，北起算）', 0, 360, 5, 45, '°'],
+    ['epsR', '海水介電常數 ε 實部', 1, 90, 0.5, 73, ''], ['epsI', 'ε 虛部（損耗）', 0, 90, 0.5, 61, '']] },
+  { g: '④ 發射、接收與天線 Tx / Rx', items: [
+    ['eirp', 'GPS EIRP（P_t·G_t）', 20, 32, 0.1, 27, 'dBW'], ['G0', '接收天線峰值增益', 0, 20, 0.1, 14.5, 'dBi'],
+    ['hpbw', '半功率波束寬 HPBW', 10, 120, 1, 40, '°'], ['aimSP', '天線指向鏡面點（關閉＝指向天底）', 'chk', true],
+    ['errAlong', '姿態誤差：沿軌', -20, 20, 0.5, 0, '°'], ['errCross', '姿態誤差：跨軌', -20, 20, 0.5, 0, '°'],
+    ['Tsys', '系統雜訊溫度 T_sys', 100, 600, 5, 290, 'K']] },
+  { g: '⑤ DDM 設定', items: [
+    ['Ti', '同調積分時間 T_i', 0.5, 5, 0.5, 1, 'ms'], ['Tinc', '非同調平均時間 T_inc', 1, 2000, 1, 1000, 'ms'],
+    ['tauMin', '延遲視窗起點（相對 SP）', -10, 0, 0.25, -5, 'chip'], ['tauMax', '延遲視窗終點（相對 SP）', 0.5, 15, 0.25, 5, 'chip'],
+    ['dTau', '延遲解析度', 0.05, 1, 0.05, 0.25, 'chip'], ['fMax', '都卜勒視窗半寬（±）', 500, 10000, 250, 4000, 'Hz'],
+    ['dDop', '都卜勒解析度', 50, 2000, 50, 500, 'Hz'], ['noise', '加入熱雜訊與斑點雜訊', 'chk', true]] },
+  { g: '⑥ 模擬格網 Surface grid', items: [
+    ['extent', '半寬（±）', 20, 250, 5, 100, 'km'], ['dx', '格距', 0.25, 5, 0.25, 1, 'km']] }
+];
+const GEOK = ['spLat', 'spLon', 'inc', 'az', 'hR', 'hT', 'headR', 'headT'];
+const PRESETS = [
+  ['TRITON 典型', { hR: 601, inc: 30, headR: 352, U: 7, G0: 14.5, aimSP: true, errAlong: 0, errCross: 0 }],
+  ['CYGNSS 典型', { hR: 510, inc: 30, headR: 55, U: 7, G0: 14.5, aimSP: true }],
+  ['高入射角 60°', { inc: 60 }],
+  ['低風 2 m/s', { U: 2 }],
+  ['颱風 35 m/s', { U: 35 }],
+  ['姿態誤差 8°', { errAlong: 8, errCross: -5 }],
+  ['寬視窗（看馬蹄形）', { tauMin: -1, tauMax: 8, dTau: 0.25, fMax: 6000, dDop: 500, extent: 160, dx: 1.5 }]
+];
+
+// ---------- build controls ----------
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+$('ctl').innerHTML = SPEC.map(sec => `<details ${sec.open ? 'open' : ''}><summary>${sec.g}</summary>${sec.note ? `<p class="note">${sec.note}</p>` : ''}${
+  sec.ecef ? `<p class="note">單位 km、km/s。可貼上 L1 檔的 tx_pos / sc_pos（m → ÷1000）。</p>
+  ${['T', 'R'].map(w => `<div class="ecef"><b></b><b>x</b><b>y</b><b>z</b></div>
+   <div class="ecef"><b>${w === 'T' ? 'GPS 位置' : 'Rx 位置'}</b>${[0, 1, 2].map(k => `<input type="number" step="any" id="${w}p${k}" aria-label="${w} pos ${k}">`).join('')}</div>
+   <div class="ecef"><b>${w === 'T' ? 'GPS 速度' : 'Rx 速度'}</b>${[0, 1, 2].map(k => `<input type="number" step="any" id="${w}v${k}" aria-label="${w} vel ${k}">`).join('')}</div>`).join('')}
+  <p class="note" id="ecefNote"></p>`
+  : sec.items.map(it => it[2] === 'chk'
+    ? `<label class="chk"><input type="checkbox" id="${it[0]}" ${it[3] ? 'checked' : ''}>${it[1]}</label>`
+    : `<div class="row"><label for="${it[0]}n"><span>${it[1]}</span><span>${it[6]}</span></label>
+       <input type="range" id="${it[0]}" min="${it[2]}" max="${it[3]}" step="${it[4]}" value="${it[5]}" aria-label="${it[1]}">
+       <input type="number" id="${it[0]}n" min="${it[2]}" max="${it[3]}" step="${it[4]}" value="${it[5]}"></div>`).join('')
+}</details>`).join('');
+$('presets').innerHTML = PRESETS.map((p, i) => `<button type="button" data-p="${i}">${p[0]}</button>`).join('') + '<button type="button" id="reset">全部重設</button>';
+
+const ALL = SPEC.flatMap(s => s.items || []);
+const val = id => { const it = ALL.find(a => a[0] === id); return it[2] === 'chk' ? $(id).checked : +$(id).value; };
+const setVal = (id, v) => { const it = ALL.find(a => a[0] === id); if (!it) return; if (it[2] === 'chk') $(id).checked = !!v; else { $(id).value = v; $(id + 'n').value = v; } };
+const params = () => { const p = Object.fromEntries(ALL.map(a => [a[0], val(a[0])])); p.spBin = Math.round(-p.tauMin / p.dTau); p.nDelay = p.spBin + Math.max(1, Math.round(p.tauMax / p.dTau)) + 1; p.nDop = 2 * Math.max(1, Math.round(p.fMax / p.dDop)) + 1; return p; };
+const save = () => { try { localStorage.setItem('ddm-sim-v2', JSON.stringify(params())); } catch (e) { } };
+try { const s = JSON.parse(localStorage.getItem('ddm-sim-v2') || 'null'); if (s) for (const k in s) setVal(k, s[k]); } catch (e) { }
+
+// ---------- state ----------
+let G = null, R = null, noisy = null, noisyF = null, seed = 12345, sel = null, hoverBin = null, manual = false;
+const fmt = (x, d = 1) => Number.isFinite(x) ? x.toFixed(d) : '–';
+const dB = x => 10 * Math.log10(Math.max(x, 1e-300));
+
+function writeEcef() {
+  for (const w of ['T', 'R']) for (let k = 0; k < 3; k++) {
+    $(w + 'p' + k).value = G[w][k].toFixed(3);
+    $(w + 'v' + k).value = G['v' + w][k].toFixed(5);
+  }
+  $('ecefNote').textContent = '目前由產生器計算。';
+  manual = false;
+}
+function readEcef() {
+  const r = (w, t) => [0, 1, 2].map(k => +$(w + t + k).value);
+  G = { T: r('T', 'p'), vT: r('T', 'v'), R: r('R', 'p'), vR: r('R', 'v') };
+  manual = true;
+  $('ecefNote').innerHTML = '<span class="warn">已手動修改 ECEF；調整產生器會覆寫。</span>';
+}
+function regen() { G = P.makeGeometry(Object.fromEntries(GEOK.map(k => [k, val(k)]))); writeEcef(); }
+
+let pending = false;
+function schedule() { if (pending) return; pending = true; requestAnimationFrame(() => { pending = false; run(); }); }
+function run() {
+  const p = params();
+  let n = 2 * Math.round(p.extent / p.dx) + 1;
+  if (n > 501) { p.dx = Math.ceil(2 * p.extent / 500 * 4) / 4; setVal('dx', p.dx); }
+  const t0 = performance.now();
+  p.over = over();
+  R = P.simulate(G, p);
+  R.p = p;
+  noisy = P.addNoise(R.ddm, R.PN, R.looks, seed);
+  noisyF = R.fine ? P.addNoise(R.fine.ddm, R.PN, R.looks, seed + 7) : null;
+  const ms = performance.now() - t0;
+  if (!sel || sel[0] >= p.nDelay || sel[1] >= p.nDop) sel = [p.spBin, (p.nDop - 1) / 2];
+  $('status').textContent = `${R.n}×${R.n} 格點，計算 ${ms.toFixed(0)} ms` + (R.sp.visible ? '' : '｜⚠ 鏡面點對其中一顆衛星不可見');
+  drawAll(); save();
+}
+
+// ---------- colour ----------
+const VIR = [[68, 1, 84], [59, 82, 139], [33, 145, 140], [94, 201, 98], [253, 231, 37]];
+const DIV = [[10, 92, 255], [140, 175, 255], [240, 240, 240], [255, 150, 140], [230, 38, 31]];
+const cmap = (t, M = VIR) => { t = Math.max(0, Math.min(1, t)) * (M.length - 1); const i = Math.min(M.length - 2, Math.floor(t)), f = t - i; return M[i].map((c, k) => c + (M[i + 1][k] - c) * f); };
+const probe = document.createElement('span'); probe.style.display = 'none'; document.body.appendChild(probe);
+const css = v => { probe.style.color = `var(${v})`; return getComputedStyle(probe).color; };
+const grad = M => `linear-gradient(90deg,${M.map(c => `rgb(${c})`).join(',')})`;
+function prep(cv) {
+  const d = devicePixelRatio || 1, W = cv.clientWidth, H = cv.clientHeight;
+  if (cv.width !== Math.round(W * d) || cv.height !== Math.round(H * d)) { cv.width = Math.round(W * d); cv.height = Math.round(H * d); }
+  const c = cv.getContext('2d'); c.setTransform(d, 0, 0, d, 0, 0); c.clearRect(0, 0, W, H); return { c, W, H };
+}
+
+// ---------- marching squares ----------
+function contour(F, n, L) {
+  const S = [];
+  for (let j = 0; j < n - 1; j++) for (let i = 0; i < n - 1; i++) {
+    const a = F[j * n + i] - L, b = F[j * n + i + 1] - L, c = F[(j + 1) * n + i + 1] - L, d = F[(j + 1) * n + i] - L, q = [];
+    if ((a < 0) !== (b < 0)) q.push([i + a / (a - b), j]);
+    if ((b < 0) !== (c < 0)) q.push([i + 1, j + b / (b - c)]);
+    if ((d < 0) !== (c < 0)) q.push([i + d / (d - c), j + 1]);
+    if ((a < 0) !== (d < 0)) q.push([i, j + a / (a - d)]);
+    if (q.length >= 2) S.push([q[0], q[1]]); if (q.length === 4) S.push([q[2], q[3]]);
+  }
+  return S;
+}
+
+// ---------- surface map ----------
+let mapBox = null;
+function binWeights(i, j) {
+  const p = R.p, Ti = p.Ti / 1000, out = new Float32Array(R.w.length); let mx = 0;
+  for (let k = 0; k < out.length; k++) {
+    const L = P.waf.lam2(R.tb[i] - R.tau[k]); if (!L) continue;
+    const v = R.w[k] * L * P.waf.sinc2(R.fb[j] - R.fd[k], Ti); out[k] = v; if (v > mx) mx = v;
+  }
+  return { out, mx };
+}
+function drawMap() {
+  const cv = $('map'), { c, W, H } = prep(cv), n = R.n, p = R.p, lay = $('layer').value;
+  const ml = 42, mb = 30, mt = 8, mr = 8, L = Math.min(W - ml - mr, H - mb - mt), ox = ml, oy = mt;
+  mapBox = { ox, oy, L };
+  let F, lo, hi, M = VIR, unitTxt = '';
+  if (lay === 'w') { F = Array.from(R.w, dB); hi = amax(F); lo = Math.max(hi - 40, pct(F, 0.05)); unitTxt = `dB（相對最大值 ${fmt(lo - hi, 0)}～0）`; }
+  else if (lay === 'sig') { F = Array.from(R.sig, dB); hi = amax(F); lo = Math.max(hi - 30, pct(F, 0.05)); unitTxt = `σ⁰ dB（${fmt(lo, 0)}～${fmt(hi, 0)}）`; }
+  else if (lay === 'gr') { F = Array.from(R.gr, dB); hi = p.G0; lo = p.G0 - 25; unitTxt = `G_r dBi（${fmt(lo, 0)}～${fmt(hi, 0)}）`; }
+  else if (lay === 'tau') { F = R.tau; lo = 0; hi = R.tb[R.tb.length - 1] + 1; unitTxt = `τ chip（0～${fmt(hi, 1)}）`; }
+  else { F = R.fd; hi = ((p.nDop - 1) / 2 + 1) * p.dDop; lo = -hi; M = DIV; unitTxt = `Δf Hz（±${hi}）`; }
+  const off = document.createElement('canvas'); off.width = n; off.height = n;
+  const oc = off.getContext('2d'), im = oc.createImageData(n, n);
+  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+    const k = j * n + i, col = cmap((F[k] - lo) / (hi - lo), M), o = ((n - 1 - j) * n + i) * 4;
+    im.data[o] = col[0]; im.data[o + 1] = col[1]; im.data[o + 2] = col[2]; im.data[o + 3] = 255;
+  }
+  oc.putImageData(im, 0, 0);
+  c.imageSmoothingEnabled = true; c.drawImage(off, ox, oy, L, L);
+  // selected-bin contributors
+  if (sel) {
+    const { out, mx } = binWeights(sel[0], sel[1]);
+    if (mx > 0) {
+      const im2 = oc.createImageData(n, n);
+      for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+        const v = out[j * n + i] / mx, o = ((n - 1 - j) * n + i) * 4;
+        im2.data[o] = 255; im2.data[o + 1] = 60; im2.data[o + 2] = 40; im2.data[o + 3] = v > 0.03 ? Math.round(255 * Math.min(1, 0.2 + 0.8 * v)) : 0;
+      }
+      oc.putImageData(im2, 0, 0); c.drawImage(off, ox, oy, L, L);
+    }
+  }
+  const X = gi => ox + gi / (n - 1) * L, Y = gj => oy + L - gj / (n - 1) * L;
+  const seg = (S, col, dash, wdt) => { c.strokeStyle = col; c.lineWidth = wdt; c.setLineDash(dash); c.beginPath(); for (const s of S) { c.moveTo(X(s[0][0]), Y(s[0][1])); c.lineTo(X(s[1][0]), Y(s[1][1])); } c.stroke(); c.setLineDash([]); };
+  if ($('cD').checked) for (const t of R.tb) if (t > 0) seg(contour(R.tau, n, t), 'rgba(255,255,255,.85)', [], 1);
+  if ($('cF').checked) for (const f of R.fb) seg(contour(R.fd, n, f), f === 0 ? 'rgba(255,255,255,.95)' : 'rgba(255,255,255,.7)', [4, 3], 1);
+  // SP
+  c.strokeStyle = '#fff'; c.lineWidth = 2.5; c.beginPath(); c.arc(X((n - 1) / 2), Y((n - 1) / 2), 6, 0, 7); c.stroke();
+  c.strokeStyle = css('--coral'); c.lineWidth = 1.5; c.beginPath(); c.arc(X((n - 1) / 2), Y((n - 1) / 2), 6, 0, 7); c.stroke();
+  // axes
+  c.fillStyle = css('--mut'); c.strokeStyle = css('--line'); c.font = '11px Figtree,sans-serif'; c.lineWidth = 1;
+  c.strokeRect(ox, oy, L, L);
+  const st = [5, 10, 20, 25, 50, 100].find(s => p.extent / s <= 4) || 100;
+  c.textAlign = 'center';
+  for (let v = -Math.floor(p.extent / st) * st; v <= p.extent; v += st) {
+    const gx = v / p.dx + (n - 1) / 2; c.fillText(v, X(gx), oy + L + 13);
+    c.textAlign = 'right'; c.fillText(v, ox - 4, Y(gx) + 4); c.textAlign = 'center';
+  }
+  c.fillText('x（km，→ 朝接收機地面方向）', ox + L / 2, oy + L + 26);
+  c.save(); c.translate(11, oy + L / 2); c.rotate(-Math.PI / 2); c.fillText('y（km）', 0, 0); c.restore();
+  // compass: north + wind
+  const ax = ox + L - 30, ay = oy + 30;
+  const arrow = (dx, dy, col, lab) => { c.strokeStyle = col; c.fillStyle = col; c.lineWidth = 2; c.beginPath(); c.moveTo(ax, ay); c.lineTo(ax + dx * 20, ay - dy * 20); c.stroke(); c.font = '700 11px Figtree,sans-serif'; c.fillText(lab, ax + dx * 28, ay - dy * 28 + 4); };
+  c.fillStyle = 'rgba(0,0,0,.35)'; c.beginPath(); c.arc(ax, ay, 26, 0, 7); c.fill();
+  arrow(P.dot(R.fr.n, R.xh), P.dot(R.fr.n, R.yh), '#fff', 'N');
+  const wd = p.windDir * P.D2R, wv = P.add(P.mul(R.fr.e, Math.sin(wd)), P.mul(R.fr.n, Math.cos(wd)));
+  arrow(P.dot(wv, R.xh), P.dot(wv, R.yh), '#ffb400', 'U');
+  $('mapLeg').innerHTML = `<i style="background:${grad(M)}"></i><span>${esc(unitTxt)}</span><span>實線＝等延遲（每個 DDM 延遲格）・虛線＝等都卜勒・<b style="color:var(--coral)">紅色區塊</b>＝所選 DDM 格的功率來源・<b style="color:var(--amber)">U</b>＝風向</span>`;
+}
+
+// ---------- DDM & ESA (delay → x, Doppler ↑ y) ----------
+const boxes = {};
+const over = () => +$('over').value;
+function grids() {
+  const F = R.fine && over() > 1 ? R.fine : null;
+  return { tb: F ? F.tb : R.tb, fb: F ? F.fb : R.fb, ddm: F ? F.ddm : R.ddm, esa: F ? F.esa : R.esa, noisy: F ? noisyF : noisy };
+}
+function ddmData() {
+  const g = grids(), v = $('ddmView').value;
+  if (v === 'clean') return g.ddm;
+  if (v === 'sub') return g.noisy.map(x => x - R.PN);
+  return g.noisy;
+}
+function niceTicks(lo, hi, steps) {
+  const st = steps.find(s => (hi - lo) / s <= 6) || steps[steps.length - 1], out = [];
+  for (let v = Math.ceil(lo / st) * st; v <= hi + 1e-9; v += st) out.push(+v.toFixed(6));
+  return out;
+}
+function drawDD(id, D, unitFn, legId, legTxt) {
+  const cv = $(id), { c, W, H } = prep(cv), p = R.p, g = grids(), tb = g.tb, fb = g.fb, nd = tb.length, nf = fb.length;
+  const abs = $('axAbs').value === 'abs', t0 = abs ? R.pathSP / P.CHIP : 0, f0 = abs ? R.fSP : 0;
+  const dt = tb.length > 1 ? tb[1] - tb[0] : p.dTau, df = fb.length > 1 ? fb[1] - fb[0] : p.dDop;
+  const ml = abs ? 58 : 50, mb = 32, mt = 8, mr = 8, w = W - ml - mr, h = H - mb - mt;
+  const xlo = tb[0] - dt / 2, xhi = tb[nd - 1] + dt / 2, ylo = fb[0] - df / 2, yhi = fb[nf - 1] + df / 2;
+  const X = t => ml + (t - xlo) / (xhi - xlo) * w, Y = f => mt + (yhi - f) / (yhi - ylo) * h;
+  boxes[id] = { ml, mt, w, h, xlo, xhi, ylo, yhi };
+  const db = $('ddmScale').value === 'db';
+  const mx = amax(D), vals = Array.from(D, x => db ? dB(Math.max(x, mx * 1e-4)) : x);
+  let mn = Infinity; for (const v of vals) if (v < mn) mn = v;
+  const hi = db ? dB(mx) : mx, lo = db ? Math.max(hi - 25, mn) : Math.min(0, mn);
+  for (let i = 0; i < nd; i++) for (let j = 0; j < nf; j++) {
+    c.fillStyle = `rgb(${cmap((vals[i * nf + j] - lo) / (hi - lo))})`;
+    c.fillRect(X(tb[i] - dt / 2), Y(fb[j] + df / 2), dt / (xhi - xlo) * w + 0.6, df / (yhi - ylo) * h + 0.6);
+  }
+  const box = (b, col, dash) => { if (!b) return; const t = R.tb[b[0]], f = R.fb[b[1]]; c.strokeStyle = col; c.lineWidth = 2.5; c.setLineDash(dash); c.strokeRect(X(t - p.dTau / 2) + 1.5, Y(f + p.dDop / 2) + 1.5, p.dTau / (xhi - xlo) * w - 3, p.dDop / (yhi - ylo) * h - 3); c.setLineDash([]); };
+  box(hoverBin, '#fff', [4, 3]); box(sel, css('--coral'), []);
+  c.strokeStyle = 'rgba(255,255,255,.55)'; c.lineWidth = 1; c.setLineDash([2, 3]); c.beginPath();
+  c.moveTo(X(0), mt); c.lineTo(X(0), mt + h); c.moveTo(ml, Y(0)); c.lineTo(ml + w, Y(0)); c.stroke(); c.setLineDash([]);
+  c.strokeStyle = css('--line'); c.strokeRect(ml, mt, w, h);
+  c.fillStyle = css('--mut'); c.font = '11px Figtree,sans-serif'; c.textAlign = 'center';
+  for (const v of niceTicks(t0 + xlo, t0 + xhi, [0.25, 0.5, 1, 2, 5])) c.fillText(abs ? v.toFixed(v % 1 ? 2 : 0) : v, X(v - t0), mt + h + 13);
+  c.fillText(abs ? '延遲 delay（chip，絕對）' : '延遲 delay τ（chip，相對 SP）', ml + w / 2, mt + h + 27);
+  c.textAlign = 'right';
+  for (const v of niceTicks(f0 + ylo, f0 + yhi, [250, 500, 1000, 2000, 5000])) c.fillText(Math.round(v), ml - 4, Y(v - f0) + 4);
+  c.save(); c.translate(10, mt + h / 2); c.rotate(-Math.PI / 2); c.textAlign = 'center'; c.fillText(abs ? '都卜勒 Doppler（Hz）' : '都卜勒 Δf（Hz）', 0, 0); c.restore();
+  $(legId).innerHTML = `<i style="background:${grad(VIR)}"></i><span>${db ? `${unitFn(lo)}～${unitFn(hi)}` : '線性'}</span><span>${legTxt}</span>`;
+}
+function drawDdm() {
+  drawDD('ddm', ddmData(), v => fmt(v) + ' dBW', 'ddmLeg', '虛線十字＝鏡面點；點一下任一格');
+  drawDD('esa', grids().esa, v => fmt(v) + ' dB(km²)', 'esaLeg', `ESA 只看幾何與 WAF，與風速無關。SP 附近 3×5 格合計 ${fmt(R.boxA, 0)} km²`);
+}
+
+// ---------- small charts ----------
+function line(pts, xs, ys, col, wdt = 2) { return `<polyline fill="none" stroke="${col}" stroke-width="${wdt}" points="${pts.map(q => `${xs(q[0]).toFixed(1)},${ys(q[1]).toFixed(1)}`).join(' ')}"/>`; }
+function axes(W, H, m, xl, yl, xt, yt, xs, ys) {
+  const mu = css('--mut'), ln = css('--line');
+  return `<rect x="${m.l}" y="${m.t}" width="${W - m.l - m.r}" height="${H - m.t - m.b}" fill="none" stroke="${ln}"/>` +
+    xt.map(v => `<text x="${xs(v)}" y="${H - m.b + 13}" fill="${mu}" font-size="11" text-anchor="middle">${v}</text>`).join('') +
+    yt.map(v => `<text x="${m.l - 4}" y="${ys(v) + 4}" fill="${mu}" font-size="11" text-anchor="end">${v}</text>`).join('') +
+    `<text x="${(m.l + W - m.r) / 2}" y="${H - 2}" fill="${mu}" font-size="11" text-anchor="middle">${xl}</text>` +
+    (yl ? `<text x="10" y="${(m.t + H - m.b) / 2}" fill="${mu}" font-size="11" text-anchor="middle" transform="rotate(-90 10 ${(m.t + H - m.b) / 2})">${yl}</text>` : '');
+}
+function drawWf() {
+  const s = $('wf'), W = s.clientWidth, H = s.clientHeight, p = R.p, nf = p.nDop, jc = (nf - 1) / 2, m = { l: 34, r: 8, t: 8, b: 30 };
+  const c1 = R.tb.map((t, i) => [t, R.ddm[i * nf + jc]]), c2 = R.tb.map((t, i) => { let a = 0; for (let j = 0; j < nf; j++) a += R.ddm[i * nf + j]; return [t, a]; });
+  const n1 = Math.max(...c1.map(q => q[1])), n2 = Math.max(...c2.map(q => q[1]));
+  const x0 = R.tb[0], x1 = R.tb[R.tb.length - 1];
+  const xs = x => m.l + (x - x0) / (x1 - x0) * (W - m.l - m.r), ys = y => m.t + (1 - y) * (H - m.t - m.b);
+  const xt = []; for (let v = Math.ceil(x0); v <= x1; v++) xt.push(v);
+  s.innerHTML = axes(W, H, m, '延遲 τ（chip）', '', xt, [0, 0.5, 1], xs, ys) +
+    `<line x1="${xs(0)}" x2="${xs(0)}" y1="${m.t}" y2="${H - m.b}" stroke="${css('--coral')}" stroke-dasharray="3 3"/>` +
+    `<line x1="${xs(R.tb[sel[0]])}" x2="${xs(R.tb[sel[0]])}" y1="${m.t}" y2="${H - m.b}" stroke="${css('--mut')}" stroke-dasharray="1 3"/>` +
+    line(c2.map(q => [q[0], q[1] / n2]), xs, ys, css('--coral')) + line(c1.map(q => [q[0], q[1] / n1]), xs, ys, css('--blue'));
+}
+function drawWaf() {
+  const s = $('waf'), W = s.clientWidth, H = s.clientHeight, p = R.p, Ti = p.Ti / 1000, half = W / 2;
+  const m1 = { l: 30, r: half + 6, t: 18, b: 30 }, m2 = { l: half + 14, r: 8, t: 18, b: 30 };
+  const ys = m => y => m.t + (1 - y) * (H - m.t - m.b);
+  const xa = x => m1.l + (x + 1.5) / 3 * (W - m1.l - m1.r);
+  const F = 3 / Ti, xb = x => m2.l + (x + F) / (2 * F) * (W - m2.l - m2.r);
+  const A = [], B = []; for (let k = 0; k <= 120; k++) { const t = -1.5 + 3 * k / 120, f = -F + 2 * F * k / 120; A.push([t, P.waf.lam2(t)]); B.push([f, P.waf.sinc2(f, Ti)]); }
+  let g = ''; for (let k = -6; k <= 6; k++) { const t = k * p.dTau; if (Math.abs(t) <= 1.5) g += `<line x1="${xa(t)}" x2="${xa(t)}" y1="${m1.t}" y2="${H - m1.b}" stroke="${css('--line')}"/>`; const f = k * p.dDop; if (Math.abs(f) <= F) g += `<line x1="${xb(f)}" x2="${xb(f)}" y1="${m2.t}" y2="${H - m2.b}" stroke="${css('--line')}"/>`; }
+  const mu = css('--mut');
+  s.innerHTML = g + axes(W, H, m1, 'Δτ（chip）', '', [-1, 0, 1], [0, 1], xa, ys(m1)) +
+    `<rect x="${m2.l}" y="${m2.t}" width="${W - m2.l - m2.r}" height="${H - m2.t - m2.b}" fill="none" stroke="${css('--line')}"/>` +
+    `<text x="${m1.l}" y="12" fill="${mu}" font-size="12">Λ²(Δτ)</text><text x="${m2.l}" y="12" fill="${mu}" font-size="12">|S(Δf)|² = sinc²</text>` +
+    [-F, 0, F].map(v => `<text x="${xb(v)}" y="${H - m2.b + 13}" fill="${mu}" font-size="11" text-anchor="middle">${Math.round(v)}</text>`).join('') +
+    `<text x="${(m2.l + W - m2.r) / 2}" y="${H - 2}" fill="${mu}" font-size="11" text-anchor="middle">Δf（Hz）</text>` +
+    line(A, xa, ys(m1), css('--blue')) + line(B, xb, ys(m2), css('--coral'));
+}
+function drawGeo() {
+  const cv = $('geo'), { c, W, H } = prep(cv), z = R.z, xh = R.xh, RE = P.RE;
+  const pr = v => [P.dot(v, xh), P.dot(v, z)];
+  const T = pr(G.T), Rx = pr(G.R), S = pr(R.s), half = W * 0.48;
+  // global panel
+  const xs = [T[0], Rx[0], -RE, RE], ysA = [T[1], Rx[1], -RE, RE];
+  const minx = Math.min(...xs), maxx = Math.max(...xs), miny = Math.min(...ysA), maxy = Math.max(...ysA);
+  const sc = Math.min((half - 16) / (maxx - minx), (H - 16) / (maxy - miny));
+  const gx = v => 8 + (v - minx) * sc + ((half - 16) - (maxx - minx) * sc) / 2, gy = v => H - 8 - (v - miny) * sc - ((H - 16) - (maxy - miny) * sc) / 2;
+  c.fillStyle = 'rgba(10,92,255,.18)'; c.strokeStyle = css('--blue'); c.lineWidth = 1;
+  c.beginPath(); c.arc(gx(0), gy(0), RE * sc, 0, 7); c.fill(); c.stroke();
+  c.strokeStyle = css('--coral'); c.lineWidth = 1.5; c.beginPath(); c.moveTo(gx(T[0]), gy(T[1])); c.lineTo(gx(S[0]), gy(S[1])); c.lineTo(gx(Rx[0]), gy(Rx[1])); c.stroke();
+  const dot = (p, col, lab, dy = -6) => { c.fillStyle = col; c.beginPath(); c.arc(gx(p[0]), gy(p[1]), 4, 0, 7); c.fill(); c.fillStyle = css('--ink'); c.font = '11px Figtree,sans-serif'; c.textAlign = 'center'; c.fillText(lab, gx(p[0]), gy(p[1]) + dy); };
+  dot(T, css('--amber'), 'GPS', gy(T[1]) < 18 ? 16 : -6); dot(Rx, css('--blue'), 'Rx', -8);
+  // zoom panel
+  const x0 = half + 10, w2 = W - x0 - 6, hR = Math.hypot(Rx[0] - S[0], Rx[1] - S[1]);
+  const span = Math.max(hR * 1.5, 400), sc2 = Math.min(w2, H - 20) / span;
+  const cx = (S[0] + Rx[0]) / 2, cy = S[1] + hR * 0.42;
+  const zx = v => x0 + w2 / 2 + (v - cx) * sc2, zy = v => H / 2 - (v - cy) * sc2;
+  c.save(); c.beginPath(); c.rect(x0, 0, w2, H); c.clip();
+  c.fillStyle = 'rgba(10,92,255,.18)'; c.strokeStyle = css('--blue'); c.beginPath(); c.arc(zx(0), zy(0), RE * sc2, 0, 7); c.fill(); c.stroke();
+  const dT = P.unit(P.sub(G.T, R.s)), tdir = [P.dot(dT, xh), P.dot(dT, z)];
+  c.strokeStyle = css('--coral'); c.lineWidth = 1.5; c.beginPath(); c.moveTo(zx(S[0] + tdir[0] * span), zy(S[1] + tdir[1] * span)); c.lineTo(zx(S[0]), zy(S[1])); c.lineTo(zx(Rx[0]), zy(Rx[1])); c.stroke();
+  c.strokeStyle = css('--mut'); c.setLineDash([3, 3]); c.beginPath(); c.moveTo(zx(S[0]), zy(S[1])); c.lineTo(zx(S[0]), zy(S[1] + hR * 0.9)); c.stroke(); c.setLineDash([]);
+  c.fillStyle = css('--blue'); c.beginPath(); c.arc(zx(Rx[0]), zy(Rx[1]), 4, 0, 7); c.fill();
+  const v = [P.dot(G.vR, xh), P.dot(G.vR, z)]; c.strokeStyle = css('--blue'); c.lineWidth = 2; c.beginPath(); c.moveTo(zx(Rx[0]), zy(Rx[1])); c.lineTo(zx(Rx[0]) + v[0] * 6, zy(Rx[1]) - v[1] * 6); c.stroke();
+  c.fillStyle = css('--coral'); c.beginPath(); c.arc(zx(S[0]), zy(S[1]), 4, 0, 7); c.fill();
+  c.fillStyle = css('--ink'); c.font = '11px Figtree,sans-serif'; c.textAlign = 'left';
+  c.fillText('Rx', zx(Rx[0]) + 6, zy(Rx[1]) - 4); c.fillText('SP', zx(S[0]) + 6, zy(S[1]) + 14);
+  c.fillText(`θ = ${fmt(R.inc)}°`, zx(S[0]) + 6, zy(S[1]) - 20); c.fillText('← 往 GPS', x0 + 4, 14);
+  c.restore();
+  c.strokeStyle = css('--line'); c.beginPath(); c.moveTo(half + 2, 6); c.lineTo(half + 2, H - 6); c.stroke();
+}
+function drawRo() {
+  const p = R.p, nf = p.nDop, i = p.spBin, jc = (nf - 1) / 2;
+  let ddma = 0, cnt = 0; for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) { const ii = i + a, jj = jc + b; if (ii >= 0 && ii < p.nDelay && jj >= 0 && jj < nf) { ddma += R.ddm[ii * nf + jj]; cnt++; } }
+  const c0 = (R.n * R.n - 1) / 2;
+  const items = [
+    ['鏡面點 SP', `${fmt(R.sg.lat, 3)}°, ${fmt(R.sg.lon, 3)}°`], ['入射角 θ', `${fmt(R.inc, 2)}°`],
+    ['SP 迭代／殘差', `${R.sp.it} 次／${R.sp.res.toExponential(0)}`], ['R_t｜R_r', `${fmt(R.Rt, 0)}｜${fmt(R.Rr, 0)} km`],
+    ['SP 絕對都卜勒', `${fmt(R.fSP, 0)} Hz`], ['相對速度 |v_T − v_R|', `${fmt(R.vrel, 2)} km/s`],
+    ['mss 順風／側風', `${R.mss.up.toFixed(4)}／${R.mss.cr.toFixed(4)}`], ['|ℜ_LR|²（SP）', fmt(R.R2sp, 3)],
+    ['σ⁰（SP）', `${fmt(dB(R.sig[c0]))} dB`], ['G_r 指向 SP', `${fmt(dB(R.grSP))} dBi`],
+    ['峰值功率', `${fmt(dB(R.peak))} dBW`], ['峰值所在格', `τ ${R.tb[R.peakBin[0]].toFixed(2)} chip, Δf ${R.fb[R.peakBin[1]]} Hz`],
+    ['雜訊底 P_N', `${fmt(dB(R.PN))} dBW`], ['峰值 SNR', `${fmt(dB(R.peak / R.PN))} dB`],
+    ['類 DDMA（3×3 平均）', `${fmt(dB(ddma / cnt))} dBW`], ['NBRCS 估計（3×5）', `${fmt(dB(R.nbrcs))} dB`], ['ESA（3×5 合計）', `${fmt(R.boxA, 0)} km²`], ['非同調平均 L', `${R.looks} 次`]
+  ];
+  $('ro').innerHTML = items.map(([k, v]) => `<div><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join('');
+}
+function drawAll() { if (!R) return; drawMap(); drawDdm(); drawWf(); drawWaf(); drawGeo(); drawRo(); if (sweepData) drawSweep(); }
+
+// ---------- wind sweep ----------
+let sweepData = null;
+function drawSweep() {
+  const s = $('sw'), W = s.clientWidth, H = s.clientHeight, m = { l: 44, r: 10, t: 10, b: 30 }, d = sweepData;
+  const all = d.flatMap(q => [q[1], q[2]]), hi = Math.ceil(Math.max(...all)), lo = Math.floor(Math.min(...all));
+  const xs = x => m.l + (x - 1) / 44 * (W - m.l - m.r), ys = y => m.t + (hi - y) / (hi - lo) * (H - m.t - m.b);
+  const yt = []; for (let v = lo; v <= hi; v += Math.max(1, Math.round((hi - lo) / 5))) yt.push(v);
+  s.innerHTML = axes(W, H, m, 'U₁₀（m/s）', 'dBW', [1, 10, 20, 30, 45], yt, xs, ys) +
+    `<line x1="${xs(R.p.U)}" x2="${xs(R.p.U)}" y1="${m.t}" y2="${H - m.b}" stroke="${css('--mut')}" stroke-dasharray="3 3"/>` +
+    line(d.map(q => [q[0], q[1]]), xs, ys, css('--blue')) + line(d.map(q => [q[0], q[2]]), xs, ys, css('--coral')) +
+    `<text x="${W - m.r - 4}" y="${m.t + 14}" fill="${css('--blue')}" font-size="12" text-anchor="end">峰值功率</text>` +
+    `<text x="${W - m.r - 4}" y="${m.t + 30}" fill="${css('--coral')}" font-size="12" text-anchor="end">類 DDMA</text>`;
+}
+$('sweep').onclick = () => {
+  const btn = $('sweep'); btn.disabled = true; btn.textContent = '計算中…';
+  const p = { ...params() }; p.dx = Math.max(p.dx, 2); const out = []; let U = 1;
+  const step = () => {
+    const r = P.simulate(G, { ...p, U, over: 1 }), nf = p.nDop, jc = (nf - 1) / 2;
+    let a = 0, c = 0; for (let x = -1; x <= 1; x++) for (let y = -1; y <= 1; y++) { const ii = p.spBin + x, jj = jc + y; if (ii >= 0 && ii < p.nDelay && jj >= 0 && jj < nf) { a += r.ddm[ii * nf + jj]; c++; } }
+    out.push([U, dB(r.peak), dB(a / c)]); U += U < 20 ? 1 : 2.5;
+    if (U <= 45) { btn.textContent = `計算中… U=${U}`; setTimeout(step, 0); }
+    else {
+      sweepData = out; drawSweep(); btn.disabled = false; btn.textContent = '重新掃描';
+      const sl = (u1, u2) => { const a1 = out.find(q => q[0] >= u1), a2 = out.find(q => q[0] >= u2); return ((a2[2] - a1[2]) / (a2[0] - a1[0])).toFixed(2); };
+      $('swNote').textContent = `類 DDMA 斜率：3→8 m/s 約 ${sl(3, 8)} dB/(m/s)，25→40 m/s 約 ${sl(25, 40)} dB/(m/s)。高風速段斜率小，代表同樣的功率誤差會換成很大的風速誤差，這就是高風速飽和。`;
+    }
+  };
+  setTimeout(step, 0);
+};
+
+// ---------- interaction ----------
+const tip = (el, e, html) => { const card = el.closest('.card').getBoundingClientRect(); el.innerHTML = html; el.style.display = 'block'; let x = e.clientX - card.left + 14, y = e.clientY - card.top + 14; if (x > card.width - 230) x -= 250; el.style.left = x + 'px'; el.style.top = y + 'px'; };
+function mapHit(e) {
+  if (!R || !mapBox) return null;
+  const r = $('map').getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top, { ox, oy, L } = mapBox, n = R.n;
+  const i = Math.round((x - ox) / L * (n - 1)), j = Math.round((oy + L - y) / L * (n - 1));
+  return i < 0 || j < 0 || i >= n || j >= n ? null : { i, j, k: j * n + i };
+}
+$('map').addEventListener('mousemove', e => {
+  const h = mapHit(e); if (!h) { $('tipMap').style.display = 'none'; return; }
+  const p = R.p, k = h.k, x = (h.i - (R.n - 1) / 2) * p.dx, y = (h.j - (R.n - 1) / 2) * p.dx;
+  const q = P.mul(P.unit(P.add(R.s, P.add(P.mul(R.xh, x), P.mul(R.yh, y)))), P.RE), g = P.geo(q);
+  const bi = Math.round(R.tau[k] / p.dTau + p.spBin), bj = Math.round(R.fd[k] / p.dDop + (p.nDop - 1) / 2);
+  hoverBin = bi >= 0 && bi < p.nDelay && bj >= 0 && bj < p.nDop ? [bi, bj] : null;
+  tip($('tipMap'), e, `x ${fmt(x)} km, y ${fmt(y)} km<br>${fmt(g.lat, 3)}°, ${fmt(g.lon, 3)}°<br>τ = ${fmt(R.tau[k], 3)} chip<br>Δf = ${fmt(R.fd[k], 0)} Hz<br>σ⁰ = ${fmt(dB(R.sig[k]))} dB｜G_r = ${fmt(dB(R.gr[k]))} dBi<br>${hoverBin ? `落在 DDM 格 (${bi}, ${bj})，點一下選取` : '落在 DDM 範圍之外'}`);
+  drawDdm();
+});
+$('map').addEventListener('mouseleave', () => { $('tipMap').style.display = 'none'; hoverBin = null; if (R) drawDdm(); });
+$('map').addEventListener('click', () => { if (hoverBin) { sel = hoverBin.slice(); drawAll(); } });
+function ddHit(id, e) {
+  const B = boxes[id]; if (!R || !B) return null;
+  const r = $(id).getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
+  if (x < B.ml || x > B.ml + B.w || y < B.mt || y > B.mt + B.h) return null;
+  const t = B.xlo + (x - B.ml) / B.w * (B.xhi - B.xlo), f = B.yhi - (y - B.mt) / B.h * (B.yhi - B.ylo), p = R.p;
+  const i = Math.round(t / p.dTau + p.spBin), j = Math.round(f / p.dDop + (p.nDop - 1) / 2);
+  return i < 0 || j < 0 || i >= p.nDelay || j >= p.nDop ? null : { b: [i, j], t, f };
+}
+for (const [id, tid] of [['ddm', 'tipDdm'], ['esa', 'tipEsa']]) {
+  $(id).addEventListener('mousemove', e => {
+    const h = ddHit(id, e); if (!h) { $(tid).style.display = 'none'; return; }
+    const k = h.b[0] * R.p.nDop + h.b[1], abs = $('axAbs').value === 'abs';
+    const tl = abs ? (R.pathSP / P.CHIP + R.tb[h.b[0]]).toFixed(2) : R.tb[h.b[0]].toFixed(2), fl = abs ? Math.round(R.fSP + R.fb[h.b[1]]) : R.fb[h.b[1]];
+    tip($(tid), e, `DDM 格 (${h.b[0]}, ${h.b[1]})<br>τ = ${tl} chip｜f = ${fl} Hz<br>${R.ddm[k] > 0 ? `P_s = ${fmt(dB(R.ddm[k]))} dBW｜SNR ${fmt(dB(R.ddm[k] / R.PN))} dB<br>ESA = ${fmt(R.esa[k], 1)} km²<br>此格 σ̂⁰ = ${fmt(dB(R.ddm[k] / (R.cal * R.esa[k])))} dB（以 SP 的 G_r、R 換算）` : '沒有海面格點落在這一格（只剩雜訊）'}`);
+  });
+  $(id).addEventListener('mouseleave', () => { $(tid).style.display = 'none'; });
+  $(id).addEventListener('click', e => { const h = ddHit(id, e); if (h) { sel = h.b; drawAll(); } });
+}
+
+for (const it of ALL) {
+  if (it[2] === 'chk') { $(it[0]).addEventListener('change', schedule); continue; }
+  const geoK = GEOK.includes(it[0]);
+  const on = src => () => { const v = src.value; setVal(it[0], v); if (geoK) regen(); schedule(); };
+  $(it[0]).addEventListener('input', on($(it[0])));
+  $(it[0] + 'n').addEventListener('change', on($(it[0] + 'n')));
+}
+for (const w of ['T', 'R']) for (const t of ['p', 'v']) for (let k = 0; k < 3; k++) $(w + t + k).addEventListener('change', () => { readEcef(); schedule(); });
+for (const id of ['layer', 'cD', 'cF']) $(id).addEventListener('change', () => R && drawMap());
+for (const id of ['ddmView', 'ddmScale', 'axAbs']) $(id).addEventListener('change', () => R && drawDdm());
+$('over').addEventListener('change', schedule);
+$('reseed').onclick = () => { seed = (seed * 1103515245 + 12345) >>> 0; noisy = P.addNoise(R.ddm, R.PN, R.looks, seed); noisyF = R.fine ? P.addNoise(R.fine.ddm, R.PN, R.looks, seed + 7) : null; drawDdm(); };
+$('presets').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  if (b.id === 'reset') { for (const it of ALL) setVal(it[0], it[2] === 'chk' ? it[3] : it[5]); }
+  else for (const [k, v] of Object.entries(PRESETS[+b.dataset.p][1])) setVal(k, v);
+  regen(); sweepData = null; sel = null; schedule();
+});
+const ro = new ResizeObserver(() => { if (R) drawAll(); });
+for (const id of ['map', 'ddm', 'esa', 'wf', 'waf', 'geo', 'sw']) ro.observe($(id));
+new MutationObserver(() => R && drawAll()).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => R && drawAll());
+regen(); run();
+}
+
+</script>
+</body>
+</html>
